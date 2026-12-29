@@ -10,6 +10,7 @@ import {
   Save,
   Check,
   Download,
+  X,
 } from 'lucide-react';
 import { isProductActiveInLocation } from '../domain/cutLifecycle';
 import { ProductSchema } from '../domain/schemas';
@@ -47,7 +48,6 @@ export function ProductsView({
   const [categoryFilter, setCategoryFilter] = useState<
     ProductCategory | 'todas'
   >('todas');
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [nombre, setNombre] = useState('');
   const [categoria, setCategoria] = useState<ProductCategory>('cervezas');
   const [costoCompra, setCostoCompra] = useState('');
@@ -60,6 +60,20 @@ export function ProductsView({
     muelle_abajo: true,
   });
   const [error, setError] = useState<string | null>(null);
+
+  const [editTarget, setEditTarget] = useState<Product | null>(null);
+  const [editNombre, setEditNombre] = useState('');
+  const [editCategoria, setEditCategoria] = useState<ProductCategory>('cervezas');
+  const [editCosto, setEditCosto] = useState('');
+  const [editPrecioAlkala, setEditPrecioAlkala] = useState('');
+  const [editPrecioTuristico, setEditPrecioTuristico] = useState('');
+  const [editPrecioAbajo, setEditPrecioAbajo] = useState('');
+  const [editSedes, setEditSedes] = useState<Record<LocationId, boolean>>({
+    alcala: true,
+    muelle_turistico: true,
+    muelle_abajo: true,
+  });
+  const [editError, setEditError] = useState<string | null>(null);
 
   const sortedProducts = useMemo(
     () => [...db.products].sort((a, b) => (a.orden ?? 9999) - (b.orden ?? 9999)),
@@ -83,8 +97,7 @@ export function ProductsView({
     return line?.inicial ?? 0;
   };
 
-  const resetForm = () => {
-    setEditingProduct(null);
+  const resetCreateForm = () => {
     setNombre('');
     setCategoria('cervezas');
     setCostoCompra('');
@@ -100,22 +113,22 @@ export function ProductsView({
   };
 
   const startEdit = (p: Product) => {
-    setEditingProduct(p);
-    setNombre(p.nombre);
-    setCategoria(p.categoria);
-    setCostoCompra(String(p.costoCompra));
-    setPrecioAlkala(String(p.preciosPorLocal.alcala));
-    setPrecioTuristico(String(p.preciosPorLocal.muelle_turistico));
-    setPrecioAbajo(String(p.preciosPorLocal.muelle_abajo));
-    setSedesForm({
+    setEditTarget(p);
+    setEditNombre(p.nombre);
+    setEditCategoria(p.categoria);
+    setEditCosto(String(p.costoCompra));
+    setEditPrecioAlkala(String(p.preciosPorLocal.alcala));
+    setEditPrecioTuristico(String(p.preciosPorLocal.muelle_turistico));
+    setEditPrecioAbajo(String(p.preciosPorLocal.muelle_abajo));
+    setEditSedes({
       alcala: isProductActiveInLocation(p, 'alcala'),
       muelle_turistico: isProductActiveInLocation(p, 'muelle_turistico'),
       muelle_abajo: isProductActiveInLocation(p, 'muelle_abajo'),
     });
-    setError(null);
+    setEditError(null);
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleCreateSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     const pAlkala = Number(precioAlkala || 0);
@@ -127,10 +140,9 @@ export function ProductsView({
 
     const candidate: Product = {
       id:
-        editingProduct?.id ??
-        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? `prod-${crypto.randomUUID().slice(0, 8)}`
-          : `prod-${Date.now()}`),
+          : `prod-${Date.now()}`,
       nombre,
       categoria,
       costoCompra: Number(costoCompra || 0),
@@ -141,7 +153,7 @@ export function ProductsView({
       },
       activo: anySedeActive,
       sedesActivas: { ...sedesForm },
-      orden: editingProduct?.orden ?? nextOrder,
+      orden: nextOrder,
     };
 
     const parsed = ProductSchema.safeParse(candidate);
@@ -150,8 +162,40 @@ export function ProductsView({
       return;
     }
 
-    onSaveProduct(parsed.data, !editingProduct);
-    resetForm();
+    onSaveProduct(parsed.data, true);
+    resetCreateForm();
+  };
+
+  const handleEditSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+    const pAlkala = Number(editPrecioAlkala || 0);
+    const anySedeActive =
+      editSedes.alcala || editSedes.muelle_turistico || editSedes.muelle_abajo;
+
+    const candidate: Product = {
+      ...editTarget,
+      nombre: editNombre,
+      categoria: editCategoria,
+      costoCompra: Number(editCosto || 0),
+      preciosPorLocal: {
+        alcala: pAlkala,
+        muelle_turistico: Number(editPrecioTuristico || pAlkala),
+        muelle_abajo: Number(editPrecioAbajo || pAlkala),
+      },
+      activo: anySedeActive,
+      sedesActivas: { ...editSedes },
+    };
+
+    const parsed = ProductSchema.safeParse(candidate);
+    if (!parsed.success) {
+      setEditError(parsed.error.issues[0]?.message ?? 'Datos inválidos.');
+      return;
+    }
+
+    onSaveProduct(parsed.data, false);
+    setEditTarget(null);
   };
 
   const handleToggleSede = (product: Product, locId: LocationId) => {
@@ -186,33 +230,20 @@ export function ProductsView({
 
   return (
     <section className="space-y-5">
-      {/* Formulario de creación / edición rápida */}
+      {/* Formulario superior exclusivo para crear productos */}
       <form
-        onSubmit={handleSubmit}
+        onSubmit={handleCreateSubmit}
         className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-amber-400 flex items-center gap-2">
-              <Package className="w-5 h-5" />
-              {editingProduct
-                ? `Editando: ${editingProduct.nombre}`
-                : 'Productos y Sedes'}
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Selecciona en qué sedes aparece cada producto y ajusta su cantidad
-              inicial en cada local.
-            </p>
-          </div>
-          {editingProduct && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="px-3 py-1.5 rounded-lg border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800"
-            >
-              Cancelar edición
-            </button>
-          )}
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-amber-400 flex items-center gap-2">
+            <Package className="w-5 h-5" />
+            Productos y Sedes
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Crea nuevos productos aquí o ajusta su visibilidad e inicial en la
+            lista de abajo.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -335,17 +366,8 @@ export function ProductsView({
             type="submit"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm font-bold"
           >
-            {editingProduct ? (
-              <>
-                <Save className="w-4 h-4" />
-                Guardar Cambios
-              </>
-            ) : (
-              <>
-                <Plus className="w-4 h-4" />
-                Agregar Producto
-              </>
-            )}
+            <Plus className="w-4 h-4" />
+            Agregar Producto
           </button>
         </div>
 
@@ -519,6 +541,7 @@ export function ProductsView({
                         type="button"
                         onClick={() => startEdit(p)}
                         title="Editar"
+                        aria-label={`Editar ${p.nombre}`}
                         className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-300"
                       >
                         <Edit2 className="w-4 h-4" />
@@ -539,6 +562,181 @@ export function ProductsView({
           </tbody>
         </table>
       </div>
+
+      {/* Cuadro emergente para editar producto */}
+      {editTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Editar ${editTarget.nombre}`}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3"
+        >
+          <form
+            onSubmit={handleEditSubmit}
+            className="bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl w-full max-w-2xl p-5 space-y-4 text-white"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-amber-400">
+                  Editar producto: {editTarget.nombre}
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  Los cambios se aplican de inmediato al inventario abierto.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                aria-label="Cerrar edición"
+                className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-zinc-400 mb-1">
+                  Nombre y presentación
+                </label>
+                <input
+                  type="text"
+                  aria-label="Editar nombre"
+                  value={editNombre}
+                  onChange={(e) => setEditNombre(e.target.value)}
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">
+                  Categoría
+                </label>
+                <select
+                  aria-label="Editar categoría"
+                  value={editCategoria}
+                  onChange={(e) =>
+                    setEditCategoria(e.target.value as ProductCategory)
+                  }
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">
+                  Costo unitario
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Editar costo"
+                  value={editCosto}
+                  onChange={(e) => setEditCosto(e.target.value)}
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white tabular-nums"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-amber-400 mb-1">
+                  Precio Alkalá
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Editar precio Alkalá"
+                  value={editPrecioAlkala}
+                  onChange={(e) => setEditPrecioAlkala(e.target.value)}
+                  className="w-full rounded-xl bg-zinc-950 border border-amber-500/50 px-3 py-2 text-sm text-white tabular-nums"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-sky-400 mb-1">
+                  Precio M. Turístico
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Editar precio M. Turístico"
+                  value={editPrecioTuristico}
+                  onChange={(e) => setEditPrecioTuristico(e.target.value)}
+                  className="w-full rounded-xl bg-zinc-950 border border-sky-400/50 px-3 py-2 text-sm text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-emerald-400 mb-1">
+                  Precio M. Abajo
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Editar precio M. Abajo"
+                  value={editPrecioAbajo}
+                  onChange={(e) => setEditPrecioAbajo(e.target.value)}
+                  className="w-full rounded-xl bg-zinc-950 border border-emerald-400/50 px-3 py-2 text-sm text-white tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <span className="text-xs text-zinc-400 font-semibold">
+                Visible en sedes:
+              </span>
+              {LOCATION_ORDER.map((locId) => {
+                const loc = LOCATION_THEMES[locId];
+                return (
+                  <label
+                    key={locId}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={editSedes[locId]}
+                      onChange={(e) =>
+                        setEditSedes((prev) => ({
+                          ...prev,
+                          [locId]: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-zinc-600 bg-zinc-950"
+                    />
+                    <span className={loc.accentText}>{loc.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            {editError && (
+              <p className="text-xs text-rose-400 font-medium">{editError}</p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="px-4 py-2 rounded-xl border border-zinc-700 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm font-bold"
+              >
+                <Save className="w-4 h-4" />
+                Guardar Cambios
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   );
 }

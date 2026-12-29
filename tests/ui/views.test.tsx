@@ -218,6 +218,19 @@ describe('4 Differentiated Module Views', () => {
     );
     fireEvent.change(initInput, { target: { value: '24' } });
     expect(onUpdateInitialStock).toHaveBeenCalledWith('alcala', 'p1', 24);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Editar Águila Light 330ml$/i })
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Editar nombre/i), {
+      target: { value: 'Águila Light Botella' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar Cambios/i }));
+    expect(onSaveProduct).toHaveBeenCalledTimes(2);
+    expect(onSaveProduct.mock.calls[1][0].nombre).toBe('Águila Light Botella');
+    expect(onSaveProduct.mock.calls[1][1]).toBe(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('inventory_view_closes_using_cuadre_efectivo_and_transferencias_without_payment_mode_dropdown', () => {
