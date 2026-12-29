@@ -86,6 +86,28 @@ describe('4 Differentiated Module Views', () => {
     });
   });
 
+  it('prevents_adding_empty_consecutive_entry_when_current_is_zero', () => {
+    const onUpdateLine = vi.fn();
+    render(
+      <InventoryView
+        cut={{
+          ...sampleCut,
+          lines: [{ ...sampleCut.lines[0], entradas: 0 }],
+        }}
+        products={products}
+        onUpdateLine={onUpdateLine}
+      />
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Agregar entrada Águila Light 330ml$/i })
+    );
+    expect(onUpdateLine).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Ingresa una cantidad mayor a 0 en la entrada actual/i)
+    ).toBeInTheDocument();
+  });
+
   it('damaged_expenses_view_adds_damaged_item_and_shift_expense', () => {
     const onAddDamaged = vi.fn();
     const onAddExpense = vi.fn();

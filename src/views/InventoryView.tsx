@@ -185,6 +185,15 @@ export function InventoryView({
 
   const handleAddLineEntry = (line: CutLineItem) => {
     const current = getLineEntries(line);
+    const lastCol = current[current.length - 1];
+    const lastVal = lastCol ? getEntryValue(line, lastCol.id) : 0;
+    if (lastVal <= 0) {
+      setLineError(
+        'Ingresa una cantidad mayor a 0 en la entrada actual antes de agregar el siguiente consecutivo.'
+      );
+      return;
+    }
+    setLineError(null);
     const today = new Date().toISOString().slice(0, 10);
     const nextEntry = {
       id: `e${current.length + 1}-${Date.now().toString(36)}`,
@@ -402,7 +411,7 @@ export function InventoryView({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-end gap-2 text-center text-[11px] bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 tabular-nums">
+                  <div className="flex flex-wrap items-start gap-2 text-center text-[11px] bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 tabular-nums">
                     <div className="px-1.5">
                       <span className="text-zinc-500 block">Inicial</span>
                       <strong className="text-zinc-200 text-xs">{line.inicial}</strong>
@@ -438,7 +447,7 @@ export function InventoryView({
                         </div>
                       );
                     })}
-                    <div>
+                    <div className="pt-4">
                       <button
                         type="button"
                         onClick={() => handleAddLineEntry(line)}
@@ -509,7 +518,7 @@ export function InventoryView({
                         {line.inicial}
                       </td>
                       <td className="px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-start gap-2">
                           {getLineEntries(line).map((col, colIdx) => {
                             const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
                             return (
@@ -550,7 +559,7 @@ export function InventoryView({
                             onClick={() => handleAddLineEntry(line)}
                             aria-label={`Agregar entrada ${prod.nombre}`}
                             title="Agregar entrada a este producto"
-                            className="mt-3 p-1.5 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 transition"
+                            className="mt-4 p-1.5 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 transition"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
