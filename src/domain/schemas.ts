@@ -120,6 +120,15 @@ export const CutLineItemSchema = z
     entradas5: nonNegativeInt.optional(),
     entradas6: nonNegativeInt.optional(),
     extraEntries: z.record(cleanString(40), nonNegativeInt).optional(),
+    entryMeta: z
+      .array(
+        z.object({
+          id: cleanString(40),
+          date: cleanString(20),
+        })
+      )
+      .max(31)
+      .optional(),
     recibido: nonNegativeInt.optional(),
     enviado: nonNegativeInt.optional(),
     danados: nonNegativeInt,

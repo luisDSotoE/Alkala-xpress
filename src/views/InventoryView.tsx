@@ -153,12 +153,12 @@ export function InventoryView({
     onUpdateLine(line.productId, { final: parsed, contado: true });
   };
 
-  const entryColumns = useMemo(() => {
-    if (cut.entryColumns && cut.entryColumns.length > 0) {
-      return cut.entryColumns;
+  const getLineEntries = (line: CutLineItem): Array<{ id: string; date: string }> => {
+    if (line.entryMeta && line.entryMeta.length > 0) {
+      return line.entryMeta;
     }
     return [{ id: 'e1', date: cut.openedAt.slice(0, 10) }];
-  }, [cut.entryColumns, cut.openedAt]);
+  };
 
   const getEntryValue = (line: CutLineItem, colId: string): number => {
     if (colId === 'e1') return line.entradas;
@@ -183,37 +183,26 @@ export function InventoryView({
     });
   };
 
-  const handleAddEntryColumn = () => {
+  const handleAddLineEntry = (line: CutLineItem) => {
+    const current = getLineEntries(line);
     const today = new Date().toISOString().slice(0, 10);
-    const nextCol = {
-      id: `e${entryColumns.length + 1}-${Date.now().toString(36)}`,
+    const nextEntry = {
+      id: `e${current.length + 1}-${Date.now().toString(36)}`,
       date: today,
     };
-    onUpdateCutFields?.({
-      entryColumns: [...entryColumns, nextCol],
+    onUpdateLine(line.productId, {
+      entryMeta: [...current, nextEntry],
     });
   };
 
-  const handleUpdateEntryColumnDate = (colId: string, newDate: string) => {
-    if (!newDate) return;
-    onUpdateCutFields?.({
-      entryColumns: entryColumns.map((c) =>
-        c.id === colId ? { ...c, date: newDate } : c
-      ),
-    });
-  };
-
-  const handleRemoveEntryColumn = (colId: string) => {
-    const nextCols = entryColumns.filter((c) => c.id !== colId);
-    const nextLines = cut.lines.map((l) => {
-      if (!l.extraEntries || !(colId in l.extraEntries)) return l;
-      const copy = { ...l.extraEntries };
-      delete copy[colId];
-      return { ...l, extraEntries: copy };
-    });
-    onUpdateCutFields?.({
-      entryColumns: nextCols,
-      lines: nextLines,
+  const handleRemoveLineEntry = (line: CutLineItem, colId: string) => {
+    const current = getLineEntries(line);
+    const nextMeta = current.filter((c) => c.id !== colId);
+    const nextExtra = { ...(line.extraEntries ?? {}) };
+    delete nextExtra[colId];
+    onUpdateLine(line.productId, {
+      entryMeta: nextMeta,
+      extraEntries: nextExtra,
     });
   };
 
@@ -418,7 +407,7 @@ export function InventoryView({
                       <span className="text-zinc-500 block">Inicial</span>
                       <strong className="text-zinc-200 text-xs">{line.inicial}</strong>
                     </div>
-                    {entryColumns.map((col, colIdx) => {
+                    {getLineEntries(line).map((col, colIdx) => {
                       const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
                       return (
                         <div key={col.id} className="flex flex-col items-center gap-1">
@@ -438,7 +427,7 @@ export function InventoryView({
                           {colIdx > 0 && (
                             <button
                               type="button"
-                              onClick={() => handleRemoveEntryColumn(col.id)}
+                              onClick={() => handleRemoveLineEntry(line, col.id)}
                               title="Quitar esta entrada"
                               className="inline-flex items-center gap-0.5 text-[10px] text-rose-400 hover:text-rose-300"
                             >
@@ -452,8 +441,9 @@ export function InventoryView({
                     <div>
                       <button
                         type="button"
-                        onClick={handleAddEntryColumn}
-                        title="Agregar entrada con consecutivo y fecha"
+                        onClick={() => handleAddLineEntry(line)}
+                        aria-label={`Móvil agregar entrada ${prod.nombre}`}
+                        title="Agregar entrada a este producto"
                         className="inline-flex items-center justify-center w-8 h-7 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 font-bold"
                       >
                         <Plus className="w-4 h-4" />
@@ -490,49 +480,7 @@ export function InventoryView({
                 <tr>
                   <th className="px-4 py-3 font-medium">Producto</th>
                   <th className="px-3 py-3 text-right font-medium">Inicial</th>
-                  {entryColumns.map((col, colIdx) => (
-                    <th key={col.id} className="px-2 py-2 text-center font-medium align-top">
-                      <div className="inline-flex items-center gap-3">
-                        <div className="flex flex-col items-center">
-                          <span className="text-zinc-200 whitespace-nowrap">
-                            Entrada {colIdx + 1} · {formatShortDate(col.date)}
-                          </span>
-                          <input
-                            type="date"
-                            aria-label={`Fecha entrada ${colIdx + 1}`}
-                            value={col.date}
-                            onChange={(e) =>
-                              handleUpdateEntryColumnDate(col.id, e.target.value)
-                            }
-                            className="mt-0.5 bg-transparent text-[10px] text-zinc-400 border-b border-zinc-800 focus:outline-none focus:border-amber-500 w-24 text-center"
-                          />
-                          {colIdx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveEntryColumn(col.id)}
-                              title="Quitar esta entrada"
-                              aria-label={`Quitar Entrada ${colIdx + 1}`}
-                              className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-rose-400 hover:text-rose-300"
-                            >
-                              <X className="w-2.5 h-2.5" />
-                              Quitar
-                            </button>
-                          )}
-                        </div>
-                        {colIdx === entryColumns.length - 1 && (
-                          <button
-                            type="button"
-                            onClick={handleAddEntryColumn}
-                            aria-label="Agregar entrada"
-                            title="Agregar entrada con consecutivo y fecha"
-                            className="p-1.5 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 transition"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </th>
-                  ))}
+                  <th className="px-3 py-3 text-left font-medium">Entradas</th>
                   <th className="px-3 py-3 text-right font-medium">Can Total</th>
                   <th className="px-3 py-3 text-center font-medium">Inv Final</th>
                   <th className="px-3 py-3 text-right font-medium">Total (Vend.)</th>
@@ -560,27 +508,54 @@ export function InventoryView({
                       <td className="px-3 py-3 text-right text-zinc-200">
                         {line.inicial}
                       </td>
-                      {entryColumns.map((col, colIdx) => {
-                        const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
-                        return (
-                          <td key={col.id} className="px-1.5 py-2 text-center">
-                            <input
-                              aria-label={`${label} ${prod.nombre}`}
-                              type="number"
-                              min={0}
-                              value={getEntryValue(line, col.id)}
-                              onChange={(e) =>
-                                handleEntryColumnChange(
-                                  line,
-                                  col.id,
-                                  e.target.value
-                                )
-                              }
-                              className="w-20 text-center rounded-lg bg-zinc-950 text-emerald-300 border border-zinc-700 px-2 py-1 font-semibold"
-                            />
-                          </td>
-                        );
-                      })}
+                      <td className="px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {getLineEntries(line).map((col, colIdx) => {
+                            const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
+                            return (
+                              <div key={col.id} className="flex flex-col items-center">
+                                <span className="text-[10px] text-zinc-400 whitespace-nowrap mb-0.5">
+                                  #{colIdx + 1} · {formatShortDate(col.date)}
+                                </span>
+                                <input
+                                  aria-label={`${label} ${prod.nombre}`}
+                                  type="number"
+                                  min={0}
+                                  value={getEntryValue(line, col.id)}
+                                  onChange={(e) =>
+                                    handleEntryColumnChange(
+                                      line,
+                                      col.id,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-20 text-center rounded-lg bg-zinc-950 text-emerald-300 border border-zinc-700 px-2 py-1 font-semibold"
+                                />
+                                {colIdx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveLineEntry(line, col.id)}
+                                    title="Quitar esta entrada"
+                                    className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] text-rose-400 hover:text-rose-300"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                    Quitar
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => handleAddLineEntry(line)}
+                            aria-label={`Agregar entrada ${prod.nombre}`}
+                            title="Agregar entrada a este producto"
+                            className="mt-3 p-1.5 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
                       <td
                         data-testid={`cantotal-${line.productId}`}
                         className="px-3 py-3 text-right font-semibold text-white"

@@ -77,6 +77,7 @@ export interface CutLineItem {
   entradas5?: number;
   entradas6?: number;
   extraEntries?: Record<string, number>;
+  entryMeta?: Array<{ id: string; date: string }>;
   recibido?: number;
   enviado?: number;
   danados: number;

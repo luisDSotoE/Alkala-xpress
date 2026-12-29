@@ -76,10 +76,10 @@ describe('4 Differentiated Module Views', () => {
     expect(onUpdateLine).toHaveBeenCalledWith('p1', { entradas: 12 });
 
     fireEvent.click(
-      screen.getAllByRole('button', { name: /Agregar entrada/i })[0]
+      screen.getByRole('button', { name: /^Agregar entrada Águila Light 330ml$/i })
     );
-    expect(onUpdateCutFields).toHaveBeenCalledWith({
-      entryColumns: [
+    expect(onUpdateLine).toHaveBeenCalledWith('p1', {
+      entryMeta: [
         { id: 'e1', date: '2026-12-26' },
         expect.objectContaining({ date: expect.any(String) }),
       ],
