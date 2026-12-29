@@ -115,6 +115,9 @@ export default defineConfig({
     localApiDevPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+      },
       manifest: {
         name: 'Alkalá Xpress — Inventario y Cuadre',
         short_name: 'Alkalá Xpress',

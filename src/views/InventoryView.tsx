@@ -27,6 +27,7 @@ interface InventoryViewProps {
     pagosCierre?: { cuentaNombre: string; monto: number }[]
   ) => void;
   onDownloadCutExcel?: (cut: InventoryCut) => void;
+  onDownloadCutPdf?: (cut: InventoryCut) => void;
   onAddAdjustment?: (
     closedCutId: string,
     descripcion: string,
@@ -60,6 +61,7 @@ export function InventoryView({
   onUpdateEncargado,
   onCloseInventory,
   onDownloadCutExcel,
+  onDownloadCutPdf,
   onAddAdjustment,
 }: InventoryViewProps) {
   const [search, setSearch] = useState('');
@@ -349,15 +351,29 @@ export function InventoryView({
             {cut.openedAt.slice(0, 10)}
           </p>
         </div>
-        {onDownloadCutExcel && (
-          <button
-            type="button"
-            onClick={() => onDownloadCutExcel(cut)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-amber-300 transition"
-          >
-            <Download className="w-4 h-4" />
-            Descargar Excel actual
-          </button>
+        {(onDownloadCutExcel || onDownloadCutPdf) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onDownloadCutExcel && (
+              <button
+                type="button"
+                onClick={() => onDownloadCutExcel(cut)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-amber-300 transition"
+              >
+                <Download className="w-4 h-4" />
+                Descargar Excel actual
+              </button>
+            )}
+            {onDownloadCutPdf && (
+              <button
+                type="button"
+                onClick={() => onDownloadCutPdf(cut)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-rose-300 transition"
+              >
+                <Download className="w-4 h-4" />
+                Descargar PDF actual
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -839,6 +855,16 @@ export function InventoryView({
                         >
                           <Download className="w-3.5 h-3.5" />
                           Descargar Excel
+                        </button>
+                      )}
+                      {onDownloadCutPdf && (
+                        <button
+                          type="button"
+                          onClick={() => onDownloadCutPdf(c)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-zinc-950 text-xs font-bold"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Descargar PDF
                         </button>
                       )}
                     </div>

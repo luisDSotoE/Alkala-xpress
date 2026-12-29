@@ -30,5 +30,12 @@ describe('Electron IPC & Window Security', () => {
         contentBase64: 'AQID',
       }).success
     ).toBe(true);
+
+    expect(
+      IpcSaveExcelSchema.safeParse({
+        filename: 'Cierre_Alkala_2026-12-26_2000.pdf',
+        contentBase64: 'AQID',
+      }).success
+    ).toBe(true);
   });
 });

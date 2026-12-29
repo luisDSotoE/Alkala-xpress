@@ -63,10 +63,17 @@ ipcMain.handle('file:saveExcel', async (_event, rawPayload: unknown) => {
   );
   await fs.mkdir(path.dirname(defaultPath), { recursive: true });
 
+  const isPdf = parsed.data.filename.toLowerCase().endsWith('.pdf');
   const { canceled, filePath } = await dialog.showSaveDialog({
-    title: 'Guardar Reporte Excel — Alkalá Xpress',
+    title: isPdf
+      ? 'Guardar Reporte PDF — Alkalá Xpress'
+      : 'Guardar Reporte Excel — Alkalá Xpress',
     defaultPath,
-    filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+    filters: [
+      isPdf
+        ? { name: 'PDF', extensions: ['pdf'] }
+        : { name: 'Excel', extensions: ['xlsx'] },
+    ],
   });
 
   if (canceled || !filePath) {

@@ -5,6 +5,11 @@ import {
   buildCutWorkbookBuffer,
   buildProductsCatalogWorkbookBuffer,
 } from '../../src/services/excelReport';
+import {
+  buildCutPdfBuffer,
+  buildCutPdfFilename,
+  buildProductsCatalogPdfBuffer,
+} from '../../src/services/pdfReport';
 import { calculateCutSummary } from '../../src/domain/accounting';
 import { createInitialDatabase } from '../../src/services/localStore';
 import type { InventoryCut, Product } from '../../src/domain/types';
@@ -121,5 +126,36 @@ describe('Excel report generator', () => {
     expect(ws.getRow(3).getCell(1).value).toBe('POKER');
     expect(ws.getRow(3).getCell(5).value).toBe('Sí');
     expect(ws.getRow(3).getCell(8).value).toBe('No');
+  });
+
+  it('generates_valid_pdf_reports_for_cut_and_catalog', () => {
+    const db = createInitialDatabase();
+    db.products = [
+      {
+        id: 'p1',
+        nombre: 'POKER',
+        categoria: 'cervezas',
+        costoCompra: 2000,
+        preciosPorLocal: {
+          alcala: 3500,
+          muelle_turistico: 4000,
+          muelle_abajo: 3500,
+        },
+        activo: true,
+      },
+    ];
+    const cut = db.drafts.alcala!;
+    const summary = calculateCutSummary(cut, { p1: db.products[0] });
+    expect(buildCutPdfFilename('alcala', '2026-12-26T21:05:00.000Z')).toMatch(
+      /^Cierre_Alkala_\d{4}-\d{2}-\d{2}_\d{4}\.pdf$/
+    );
+
+    const cutPdf = buildCutPdfBuffer(cut, summary, { p1: db.products[0] });
+    expect(cutPdf.byteLength).toBeGreaterThan(500);
+    expect(new TextDecoder().decode(cutPdf.slice(0, 5))).toBe('%PDF-');
+
+    const catPdf = buildProductsCatalogPdfBuffer(db);
+    expect(catPdf.byteLength).toBeGreaterThan(500);
+    expect(new TextDecoder().decode(catPdf.slice(0, 5))).toBe('%PDF-');
   });
 });

@@ -32,6 +32,11 @@ import {
   buildProductsCatalogWorkbookBuffer,
 } from './services/excelReport';
 import {
+  buildCutPdfBuffer,
+  buildCutPdfFilename,
+  buildProductsCatalogPdfBuffer,
+} from './services/pdfReport';
+import {
   changeOwnPassword,
   createUserAsAdmin,
   getFirebaseBundle,
@@ -75,8 +80,11 @@ function triggerBrowserDownload(filename: string, bytes: Uint8Array): void {
     });
     return;
   }
+  const mimeType = filename.toLowerCase().endsWith('.pdf')
+    ? 'application/pdf'
+    : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const blob = new Blob([bytes.buffer as ArrayBuffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    type: mimeType,
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -275,6 +283,16 @@ export default function App() {
     triggerBrowserDownload(filename, buffer);
   };
 
+  const handleDownloadCutPdf = (cut: InventoryCut) => {
+    const summary = calculateCutSummary(cut, productsById);
+    const buffer = buildCutPdfBuffer(cut, summary, productsById);
+    const filename = buildCutPdfFilename(
+      cut.locationId,
+      cut.closedAt ?? cut.openedAt
+    );
+    triggerBrowserDownload(filename, buffer);
+  };
+
   const handleSaveProduct = (
     product: Product,
     isNew: boolean,
@@ -439,6 +457,7 @@ export default function App() {
             updateDraft((d) => ({ ...d, encargado: name }))
           }
           onDownloadCutExcel={(c) => void handleDownloadCutExcel(c)}
+          onDownloadCutPdf={(c) => handleDownloadCutPdf(c)}
           onAddAdjustment={handleAddAdjustment}
           onCloseInventory={async (closedDate, accountName, pagosCierre) => {
             const draftWithAccount: AppDatabase = {
@@ -532,6 +551,11 @@ export default function App() {
           onDownloadCatalogExcel={async () => {
             const buffer = await buildProductsCatalogWorkbookBuffer(db);
             const filename = `Productos_Alkala_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            triggerBrowserDownload(filename, buffer);
+          }}
+          onDownloadCatalogPdf={() => {
+            const buffer = buildProductsCatalogPdfBuffer(db);
+            const filename = `Productos_Alkala_${new Date().toISOString().slice(0, 10)}.pdf`;
             triggerBrowserDownload(filename, buffer);
           }}
         />

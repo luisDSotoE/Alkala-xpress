@@ -45,6 +45,6 @@ export const IpcSaveExcelSchema = z.object({
     .string()
     .min(1)
     .max(120)
-    .regex(/^[A-Za-z0-9_.-]+\.xlsx$/),
+    .regex(/^[A-Za-z0-9_.-]+\.(xlsx|pdf)$/),
   contentBase64: z.string().min(1).max(4 * 1024 * 1024),
 });

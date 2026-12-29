@@ -34,6 +34,7 @@ interface ProductsViewProps {
     inicial: number
   ) => void;
   onDownloadCatalogExcel?: () => void;
+  onDownloadCatalogPdf?: () => void;
 }
 
 export function ProductsView({
@@ -43,6 +44,7 @@ export function ProductsView({
   onReorderProducts,
   onUpdateInitialStock,
   onDownloadCatalogExcel,
+  onDownloadCatalogPdf,
 }: ProductsViewProps) {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<
@@ -399,6 +401,16 @@ export function ProductsView({
               >
                 <Download className="w-3.5 h-3.5" />
                 Descargar Lista (.xlsx)
+              </button>
+            )}
+            {onDownloadCatalogPdf && (
+              <button
+                type="button"
+                onClick={onDownloadCatalogPdf}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-rose-300 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Descargar PDF
               </button>
             )}
           </div>
