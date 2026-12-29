@@ -22,6 +22,10 @@ export interface CutSummary {
   totalAResponder: number;
   totalSoportado: number;
   diferenciaCaja: number;
+  totalAguaLicor: number;
+  totalFiao: number;
+  totalDanosMonto: number;
+  saldoPendiente: number;
   utilidadBruta: number;
   utilidadNeta: number;
 }
@@ -36,8 +40,21 @@ export function calculateLineMetrics(
   costoCompra: number,
   precioVenta: number
 ): LineMetrics {
+  const extraSum = Object.values(line.extraEntries ?? {}).reduce(
+    (s, v) => s + v,
+    0
+  );
   const disponible =
-    line.inicial + line.entradas + (line.recibido ?? 0) - (line.enviado ?? 0);
+    line.inicial +
+    line.entradas +
+    (line.entradas2 ?? 0) +
+    (line.entradas3 ?? 0) +
+    (line.entradas4 ?? 0) +
+    (line.entradas5 ?? 0) +
+    (line.entradas6 ?? 0) +
+    extraSum +
+    (line.recibido ?? 0) -
+    (line.enviado ?? 0);
   const vendidas = Math.max(0, disponible - line.danados - line.final);
   return {
     disponible,
@@ -97,6 +114,17 @@ export function calculateCutSummary(
   const totalAResponder = totalVentas + cut.baseCaja;
   const totalSoportado = totalEfectivo + totalTransferencias + totalGastosTurno;
   const diferenciaCaja = totalSoportado - totalAResponder;
+  const totalAguaLicor = cut.aguaLicor ?? 0;
+  const totalFiao = cut.fiao ?? 0;
+  const totalDanosMonto = cut.danosMonto ?? 0;
+  const saldoPendiente =
+    totalVentas +
+    cut.baseCaja -
+    totalEfectivo -
+    totalAguaLicor -
+    totalTransferencias -
+    totalDanosMonto -
+    totalFiao;
 
   const utilidadBruta = totalVentas - totalCostoVenta;
   const utilidadNeta =
@@ -120,6 +148,10 @@ export function calculateCutSummary(
     totalAResponder,
     totalSoportado,
     diferenciaCaja,
+    totalAguaLicor,
+    totalFiao,
+    totalDanosMonto,
+    saldoPendiente,
     utilidadBruta,
     utilidadNeta,
   };

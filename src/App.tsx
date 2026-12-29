@@ -9,30 +9,28 @@ import {
   type ConfirmationResult,
 } from 'firebase/auth';
 import { AppShell, type ModuleTab, type SyncStatus } from './components/AppShell';
-import { CatalogModal } from './components/CatalogModal';
 import { LoginScreen } from './components/LoginScreen';
 import { calculateCutSummary } from './domain/accounting';
 import {
   addAdjustmentToDraft,
   applyCatalogChangeToDrafts,
   closeCutAndCarryOver,
+  updateDraftProductInitial,
 } from './domain/cutLifecycle';
-import {
-  registerPurchaseWithWeightedAverage,
-  transferStockBetweenLocations,
-} from './domain/operations';
 import type {
   AppDatabase,
   CutLineItem,
-  DamagedItem,
-  ExpenseItem,
   InventoryCut,
   LocationId,
   Product,
   UserProfile,
   UserRole,
 } from './domain/types';
-import { buildCutFilename, buildCutWorkbookBuffer } from './services/excelReport';
+import {
+  buildCutFilename,
+  buildCutWorkbookBuffer,
+  buildProductsCatalogWorkbookBuffer,
+} from './services/excelReport';
 import {
   changeOwnPassword,
   createUserAsAdmin,
@@ -46,11 +44,8 @@ import {
 } from './services/firebaseSync';
 import { createInitialDatabase, LocalStore } from './services/localStore';
 import { AdminConfigView } from './views/AdminConfigView';
-import { DamagedExpensesView } from './views/DamagedExpensesView';
-import { HistoryAuditView } from './views/HistoryAuditView';
 import { InventoryView } from './views/InventoryView';
-import { MovementsView } from './views/MovementsView';
-import { SettlementView } from './views/SettlementView';
+import { ProductsView } from './views/ProductsView';
 
 declare global {
   interface Window {
@@ -91,17 +86,6 @@ function triggerBrowserDownload(filename: string, bytes: Uint8Array): void {
   URL.revokeObjectURL(url);
 }
 
-function triggerJsonBackupDownload(db: AppDatabase): void {
-  const bytes = new TextEncoder().encode(JSON.stringify(db, null, 2));
-  const blob = new Blob([bytes], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Respaldo_Alkala_${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export default function App() {
   const [authMode, setAuthMode] = useState<'checking' | 'login' | 'cloud'>('checking');
   const [userEmail, setUserEmail] = useState('');
@@ -114,7 +98,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ModuleTab>('inventario');
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [catalogOpen, setCatalogOpen] = useState(false);
 
   const localStoreRef = useRef(new LocalStore());
   const firebaseSyncRef = useRef<FirebaseSyncService | null>(null);
@@ -282,80 +265,6 @@ export default function App() {
     }));
   };
 
-  const handleAddDamaged = (item: DamagedItem) => {
-    updateDraft((draft) => {
-      const targetLine = draft.lines.find((l) => l.productId === item.productId);
-      if (!targetLine) return draft;
-      const available =
-        targetLine.inicial +
-        targetLine.entradas +
-        (targetLine.recibido ?? 0) -
-        (targetLine.enviado ?? 0);
-      if (targetLine.danados + item.cantidad > available) return draft;
-      const nextFinal = Math.min(
-        targetLine.final,
-        available - (targetLine.danados + item.cantidad)
-      );
-      return {
-        ...draft,
-        lines: draft.lines.map((l) =>
-          l.productId === item.productId
-            ? { ...l, danados: l.danados + item.cantidad, final: nextFinal }
-            : l
-        ),
-        mermas: [item, ...draft.mermas],
-      };
-    });
-  };
-
-  const handleRemoveDamaged = (id: string) => {
-    updateDraft((draft) => {
-      const target = draft.mermas.find((m) => m.id === id);
-      if (!target) return draft;
-      return {
-        ...draft,
-        lines: draft.lines.map((l) =>
-          l.productId === target.productId
-            ? { ...l, danados: Math.max(0, l.danados - target.cantidad) }
-            : l
-        ),
-        mermas: draft.mermas.filter((m) => m.id !== id),
-      };
-    });
-  };
-
-  const handleAddExpense = (item: ExpenseItem) => {
-    updateDraft((draft) => ({ ...draft, gastos: [item, ...draft.gastos] }));
-  };
-
-  const handleRemoveExpense = (id: string) => {
-    updateDraft((draft) => ({
-      ...draft,
-      gastos: draft.gastos.filter((g) => g.id !== id),
-    }));
-  };
-
-  const handleCloseCut = async () => {
-    const deviceLabel = navigator.userAgent.includes('Android')
-      ? 'Celular Android'
-      : window.electronAPI?.isDesktop
-      ? 'Escritorio Windows'
-      : 'Portátil / Web';
-    const nextDb = await closeCutAndCarryOver(db, activeLocation, deviceLabel);
-    const closedCut = nextDb.closedCuts[0];
-    await persistUpdate(nextDb);
-
-    if (closedCut) {
-      const summary = calculateCutSummary(closedCut, productsById);
-      const buffer = await buildCutWorkbookBuffer(closedCut, summary, productsById);
-      const filename = buildCutFilename(
-        closedCut.locationId,
-        closedCut.closedAt ?? closedCut.openedAt
-      );
-      triggerBrowserDownload(filename, buffer);
-    }
-  };
-
   const handleDownloadCutExcel = async (cut: InventoryCut) => {
     const summary = calculateCutSummary(cut, productsById);
     const buffer = await buildCutWorkbookBuffer(cut, summary, productsById);
@@ -500,7 +409,6 @@ export default function App() {
       userEmail={userEmail}
       userRole={userRole}
       allowedLocation={allowedLocation}
-      onOpenCatalog={() => setCatalogOpen(true)}
       onSyncNow={() => void syncPendingToCloud(db)}
       onLogout={async () => {
         if (isFirebaseConfigured()) {
@@ -526,6 +434,7 @@ export default function App() {
           }
           closedCuts={db.closedCuts}
           onUpdateLine={handleUpdateLine}
+          onUpdateCutFields={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
           onUpdateEncargado={(name) =>
             updateDraft((d) => ({ ...d, encargado: name }))
           }
@@ -576,76 +485,55 @@ export default function App() {
         />
       )}
 
-      {activeTab === 'danados_gastos' && activeDraft && (
-        <DamagedExpensesView
-          cut={activeDraft}
-          products={db.products}
-          accounts={db.accounts}
-          thirdParties={db.thirdParties}
-          onAddDamaged={handleAddDamaged}
-          onRemoveDamaged={handleRemoveDamaged}
-          onAddExpense={handleAddExpense}
-          onRemoveExpense={handleRemoveExpense}
-        />
-      )}
-
-      {activeTab === 'cuadre' && activeDraft && (
-        <SettlementView
-          cut={activeDraft}
+      {activeTab === 'productos' && (
+        <ProductsView
           db={db}
-          productsById={productsById}
-          onUpdateBaseCaja={(amount) =>
-            updateDraft((d) => ({ ...d, baseCaja: amount }))
-          }
-          onSetTotalCash={(amount) =>
-            updateDraft((d) => ({
-              ...d,
-              entregasEfectivo:
-                amount > 0 ? [{ id: 'cash-total', monto: amount }] : [],
-            }))
-          }
-          onSetTotalTransfers={(amount) =>
-            updateDraft((d) => ({
-              ...d,
-              transferencias:
-                amount > 0 ? [{ id: 'trf-total', monto: amount }] : [],
-            }))
-          }
-          onCloseCut={() => void handleCloseCut()}
-          onDownloadExcel={() => activeDraft && void handleDownloadCutExcel(activeDraft)}
-        />
-      )}
-
-      {activeTab === 'movimientos' && (
-        <MovementsView
-          db={db}
-          activeLocation={activeLocation}
-          onRegisterPurchase={(params) => {
-            const nextDb = registerPurchaseWithWeightedAverage(db, {
-              ...params,
-              deviceLabel: userEmail,
+          onSaveProduct={(product, isNew) => handleSaveProduct(product, isNew)}
+          onDeleteProduct={(productId) => {
+            const usedInClosed = db.closedCuts.some((c) =>
+              c.lines.some((l) => l.productId === productId)
+            );
+            if (usedInClosed) {
+              const target = db.products.find((p) => p.id === productId);
+              if (target) handleSaveProduct({ ...target, activo: false }, false);
+              return;
+            }
+            const nextDrafts = { ...db.drafts };
+            (['alcala', 'muelle_turistico', 'muelle_abajo'] as const).forEach((loc) => {
+              const d = nextDrafts[loc];
+              if (d) {
+                nextDrafts[loc] = {
+                  ...d,
+                  lines: d.lines.filter((l) => l.productId !== productId),
+                };
+              }
             });
-            void persistUpdate(nextDb);
-          }}
-          onTransferStock={(params) => {
-            const nextDb = transferStockBetweenLocations(db, {
-              ...params,
-              createdBy: userEmail,
+            void persistUpdate({
+              ...db,
+              revision: db.revision + 1,
+              updatedAt: new Date().toISOString(),
+              products: db.products.filter((p) => p.id !== productId),
+              drafts: nextDrafts,
             });
-            void persistUpdate(nextDb);
           }}
-        />
-      )}
-
-      {activeTab === 'historial' && (
-        <HistoryAuditView
-          db={db}
-          locationId={activeLocation}
-          closedCuts={db.closedCuts}
-          productsById={productsById}
-          auditLog={db.auditLog}
-          onDownloadCutExcel={(c) => void handleDownloadCutExcel(c)}
-          onAddAdjustment={handleAddAdjustment}
+          onReorderProducts={(reordered) => {
+            void persistUpdate({
+              ...db,
+              revision: db.revision + 1,
+              updatedAt: new Date().toISOString(),
+              products: reordered,
+            });
+          }}
+          onUpdateInitialStock={(locationId, productId, inicial) => {
+            void persistUpdate(
+              updateDraftProductInitial(db, locationId, productId, inicial)
+            );
+          }}
+          onDownloadCatalogExcel={async () => {
+            const buffer = await buildProductsCatalogWorkbookBuffer(db);
+            const filename = `Productos_Alkala_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            triggerBrowserDownload(filename, buffer);
+          }}
         />
       )}
 
@@ -684,105 +572,9 @@ export default function App() {
             });
           }}
           onChangePassword={changeOwnPassword}
-          onRegisterPurchase={(params) => {
-            const nextDb = registerPurchaseWithWeightedAverage(db, {
-              ...params,
-              deviceLabel: userEmail,
-            });
-            void persistUpdate(nextDb);
-          }}
-          onTransferStock={(params) => {
-            const nextDb = transferStockBetweenLocations(db, {
-              ...params,
-              createdBy: userEmail,
-            });
-            void persistUpdate(nextDb);
-          }}
-          onAddThirdParty={(tp) => {
-            void persistUpdate({
-              ...db,
-              revision: db.revision + 1,
-              updatedAt: new Date().toISOString(),
-              thirdParties: [tp, ...(db.thirdParties ?? [])],
-            });
-          }}
-          onSaveAccount={(acc, isNew) => {
-            const current = db.accounts ?? [
-              { id: 'acc-caja', nombre: 'Caja', tipo: 'caja' as const, activo: true, saldoInicial: 0 },
-              { id: 'acc-nequi', nombre: 'Nequi', tipo: 'banco' as const, activo: true, saldoInicial: 0 },
-              { id: 'acc-bancolombia', nombre: 'Bancolombia', tipo: 'banco' as const, activo: true, saldoInicial: 0 },
-            ];
-            const nextAccounts = isNew
-              ? [...current, acc]
-              : current.map((a) => (a.id === acc.id ? acc : a));
-            void persistUpdate({
-              ...db,
-              revision: db.revision + 1,
-              updatedAt: new Date().toISOString(),
-              accounts: nextAccounts,
-            });
-          }}
-          onDeleteAccount={(accountId) => {
-            const current = db.accounts ?? [
-              { id: 'acc-caja', nombre: 'Caja', tipo: 'caja' as const, activo: true, saldoInicial: 0 },
-              { id: 'acc-nequi', nombre: 'Nequi', tipo: 'banco' as const, activo: true, saldoInicial: 0 },
-              { id: 'acc-bancolombia', nombre: 'Bancolombia', tipo: 'banco' as const, activo: true, saldoInicial: 0 },
-            ];
-            void persistUpdate({
-              ...db,
-              revision: db.revision + 1,
-              updatedAt: new Date().toISOString(),
-              accounts: current.filter((a) => a.id !== accountId),
-            });
-          }}
-          onDownloadFullBackup={() => triggerJsonBackupDownload(db)}
         />
       )}
 
-      {userRole === 'admin' && (
-        <CatalogModal
-          isOpen={catalogOpen}
-          products={db.products}
-          activeLocation={activeLocation}
-          onClose={() => setCatalogOpen(false)}
-          onSaveProduct={handleSaveProduct}
-          onDeleteProduct={(productId) => {
-            const usedInClosed = db.closedCuts.some((c) =>
-              c.lines.some((l) => l.productId === productId)
-            );
-            if (usedInClosed) {
-              const target = db.products.find((p) => p.id === productId);
-              if (target) handleSaveProduct({ ...target, activo: false }, false);
-              return;
-            }
-            const nextDrafts = { ...db.drafts };
-            (['alcala', 'muelle_turistico', 'muelle_abajo'] as const).forEach((loc) => {
-              const d = nextDrafts[loc];
-              if (d) {
-                nextDrafts[loc] = {
-                  ...d,
-                  lines: d.lines.filter((l) => l.productId !== productId),
-                };
-              }
-            });
-            void persistUpdate({
-              ...db,
-              revision: db.revision + 1,
-              updatedAt: new Date().toISOString(),
-              products: db.products.filter((p) => p.id !== productId),
-              drafts: nextDrafts,
-            });
-          }}
-          onReorderProducts={(reordered) => {
-            void persistUpdate({
-              ...db,
-              revision: db.revision + 1,
-              updatedAt: new Date().toISOString(),
-              products: reordered,
-            });
-          }}
-        />
-      )}
     </AppShell>
   );
 }

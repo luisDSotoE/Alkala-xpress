@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { AppShell, type ModuleTab } from '../../src/components/AppShell';
 import { CatalogModal } from '../../src/components/CatalogModal';
+import { AdminConfigView } from '../../src/views/AdminConfigView';
+import { createInitialDatabase } from '../../src/services/localStore';
 
 describe('AppShell & CatalogModal', () => {
   it('switches_theme_classes_when_changing_between_3_locations', () => {
@@ -52,7 +54,7 @@ describe('AppShell & CatalogModal', () => {
       <AppShell
         activeLocation="muelle_abajo"
         onLocationChange={vi.fn()}
-        activeTab="cuadre"
+        activeTab="admin"
         onTabChange={vi.fn()}
         syncStatus="synced"
         userEmail="dueno@alkala.com"
@@ -66,6 +68,36 @@ describe('AppShell & CatalogModal', () => {
     expect(screen.getByTestId('location-banner').className).toContain('border-emerald-400');
     expect(screen.getByAltText(/Alkalá Xpress/i)).toBeInTheDocument();
     expect(screen.getByText(/Sincronizado en la Nube/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /1\. Inventario/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /2\. Productos/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /3\. Administración/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Dañados y Gastos/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Estado de resultados/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Compras y Traslados/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Historial y Auditoría/i })).not.toBeInTheDocument();
+  });
+
+  it('admin_view_shows_only_password_and_users_without_accounts_or_third_parties', () => {
+    const db = createInitialDatabase();
+    render(
+      <AdminConfigView
+        db={db}
+        currentUserRole="admin"
+        activeLocation="alcala"
+        onCreateUser={vi.fn()}
+        onToggleUserActive={vi.fn()}
+        onChangePassword={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText(/Resumen y Gráficas/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Resumen General de los 3 Locales/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Estadísticas por Fechas/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Proveedores y Personal/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Directorio de Proveedores, Empleados y Clientes/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cuentas y Bancos/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Cambiar Mi Contraseña/i)).toBeInTheDocument();
+    expect(screen.getByText(/Crear Nuevo Usuario/i)).toBeInTheDocument();
   });
 
   it('catalog_modal_creates_product_by_name_without_image_fields', () => {

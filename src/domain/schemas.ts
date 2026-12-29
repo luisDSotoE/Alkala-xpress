@@ -53,6 +53,13 @@ export const ProductSchema = z.object({
     muelle_abajo: nonNegativeNumber,
   }),
   activo: z.boolean(),
+  sedesActivas: z
+    .object({
+      alcala: z.boolean(),
+      muelle_turistico: z.boolean(),
+      muelle_abajo: z.boolean(),
+    })
+    .optional(),
   orden: z.number().int().min(0).optional(),
 });
 
@@ -107,6 +114,12 @@ export const CutLineItemSchema = z
     productId: cleanString(64),
     inicial: nonNegativeInt,
     entradas: nonNegativeInt,
+    entradas2: nonNegativeInt.optional(),
+    entradas3: nonNegativeInt.optional(),
+    entradas4: nonNegativeInt.optional(),
+    entradas5: nonNegativeInt.optional(),
+    entradas6: nonNegativeInt.optional(),
+    extraEntries: z.record(cleanString(40), nonNegativeInt).optional(),
     recibido: nonNegativeInt.optional(),
     enviado: nonNegativeInt.optional(),
     danados: nonNegativeInt,
@@ -114,8 +127,21 @@ export const CutLineItemSchema = z
     contado: z.boolean().optional(),
   })
   .superRefine((line, ctx) => {
+    const extraSum = Object.values(line.extraEntries ?? {}).reduce(
+      (s, v) => s + v,
+      0
+    );
     const available =
-      line.inicial + line.entradas + (line.recibido ?? 0) - (line.enviado ?? 0);
+      line.inicial +
+      line.entradas +
+      (line.entradas2 ?? 0) +
+      (line.entradas3 ?? 0) +
+      (line.entradas4 ?? 0) +
+      (line.entradas5 ?? 0) +
+      (line.entradas6 ?? 0) +
+      extraSum +
+      (line.recibido ?? 0) -
+      (line.enviado ?? 0);
     if (line.danados > available) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -202,6 +228,18 @@ export const InventoryCutSchema = z.object({
     .optional(),
   integrityHash: optionalCleanString(128),
   baseCaja: nonNegativeNumber,
+  aguaLicor: nonNegativeNumber.optional(),
+  fiao: nonNegativeNumber.optional(),
+  danosMonto: nonNegativeNumber.optional(),
+  entryColumns: z
+    .array(
+      z.object({
+        id: cleanString(40),
+        date: cleanString(20),
+      })
+    )
+    .max(31)
+    .optional(),
   lines: z.array(CutLineItemSchema).max(1000),
   entregasEfectivo: z.array(CashDeliverySchema).max(500),
   transferencias: z.array(TransferItemSchema).max(500),

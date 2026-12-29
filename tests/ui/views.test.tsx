@@ -2,9 +2,11 @@ import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { InventoryView } from '../../src/views/InventoryView';
+import { ProductsView } from '../../src/views/ProductsView';
 import { DamagedExpensesView } from '../../src/views/DamagedExpensesView';
 import { SettlementView } from '../../src/views/SettlementView';
 import { HistoryAuditView } from '../../src/views/HistoryAuditView';
+import { createInitialDatabase } from '../../src/services/localStore';
 import type { InventoryCut, Product } from '../../src/domain/types';
 
 const products: Product[] = [
@@ -49,11 +51,13 @@ const sampleCut: InventoryCut = {
 describe('4 Differentiated Module Views', () => {
   it('inventory_view_updates_sold_units_and_prevents_final_above_available', () => {
     const onUpdateLine = vi.fn();
+    const onUpdateCutFields = vi.fn();
     render(
       <InventoryView
         cut={sampleCut}
         products={products}
         onUpdateLine={onUpdateLine}
+        onUpdateCutFields={onUpdateCutFields}
       />
     );
 
@@ -66,6 +70,20 @@ describe('4 Differentiated Module Views', () => {
 
     fireEvent.change(finalInput, { target: { value: '5' } });
     expect(onUpdateLine).toHaveBeenCalledWith('p1', { final: 5, contado: true });
+
+    const entInput = screen.getByLabelText(/^Entrada 1 · 26\/12 Águila Light 330ml$/i);
+    fireEvent.change(entInput, { target: { value: '12' } });
+    expect(onUpdateLine).toHaveBeenCalledWith('p1', { entradas: 12 });
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Agregar entrada/i })[0]
+    );
+    expect(onUpdateCutFields).toHaveBeenCalledWith({
+      entryColumns: [
+        { id: 'e1', date: '2026-12-26' },
+        expect.objectContaining({ date: expect.any(String) }),
+      ],
+    });
   });
 
   it('damaged_expenses_view_adds_damaged_item_and_shift_expense', () => {
@@ -144,5 +162,68 @@ describe('4 Differentiated Module Views', () => {
 
     expect(screen.getByText(/Corte cerrado exitosamente/i)).toBeInTheDocument();
     expect(screen.getByText(/Libro diario de movimientos/i)).toBeInTheDocument();
+  });
+
+  it('products_view_toggles_sede_visibility_and_edits_initial_stock', () => {
+    const db = createInitialDatabase();
+    db.products = products;
+    const onSaveProduct = vi.fn();
+    const onUpdateInitialStock = vi.fn();
+
+    render(
+      <ProductsView
+        db={db}
+        onSaveProduct={onSaveProduct}
+        onDeleteProduct={vi.fn()}
+        onReorderProducts={vi.fn()}
+        onUpdateInitialStock={onUpdateInitialStock}
+      />
+    );
+
+    const toggleBtn = screen.getByRole('button', {
+      name: /Águila Light 330ml visible en Muelle Turístico/i,
+    });
+    fireEvent.click(toggleBtn);
+    expect(onSaveProduct).toHaveBeenCalledTimes(1);
+    expect(onSaveProduct.mock.calls[0][0].sedesActivas).toEqual({
+      alcala: true,
+      muelle_turistico: false,
+      muelle_abajo: true,
+    });
+
+    const initInput = screen.getByLabelText(
+      /Inicial Águila Light 330ml en Alkalá/i
+    );
+    fireEvent.change(initInput, { target: { value: '24' } });
+    expect(onUpdateInitialStock).toHaveBeenCalledWith('alcala', 'p1', 24);
+  });
+
+  it('inventory_view_closes_using_cuadre_efectivo_and_transferencias_without_payment_mode_dropdown', () => {
+    const onCloseInventory = vi.fn();
+    render(
+      <InventoryView
+        cut={{
+          ...sampleCut,
+          lines: [{ ...sampleCut.lines[0], contado: true }],
+          entregasEfectivo: [{ id: 'e1', monto: 30000 }],
+          transferencias: [{ id: 't1', monto: 20000 }],
+        }}
+        products={products}
+        onUpdateLine={vi.fn()}
+        onCloseInventory={onCloseInventory}
+      />
+    );
+
+    expect(screen.queryByLabelText(/Modo de pago/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cerrar inventario/i }));
+
+    expect(onCloseInventory).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('Efectivo'),
+      [
+        { cuentaNombre: 'Efectivo', monto: 30000 },
+        { cuentaNombre: 'Transferencia', monto: 20000 },
+      ]
+    );
   });
 });

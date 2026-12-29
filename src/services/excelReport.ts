@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
 import { calculateLineMetrics, type CutSummary } from '../domain/accounting';
+import { isProductActiveInLocation } from '../domain/cutLifecycle';
 import { sanitizeExcelCell } from '../domain/sanitizer';
-import type { InventoryCut, LocationId, Product } from '../domain/types';
+import type { AppDatabase, InventoryCut, LocationId, Product } from '../domain/types';
 
 const LOCATION_FILE_PREFIX: Record<LocationId, string> = {
   alcala: 'Alkala',
@@ -75,9 +76,13 @@ export async function buildCutWorkbookBuffer(
     ['Total Ventas', summary.totalVentas],
     ['Total a Responder', summary.totalAResponder],
     ['Efectivo Entregado', summary.totalEfectivo],
+    ['Agua del Licor', summary.totalAguaLicor],
     ['Transferencias', summary.totalTransferencias],
+    ['Daños (Descuento)', summary.totalDanosMonto],
+    ['Fiao', summary.totalFiao],
     ['Gastos de Turno', summary.totalGastosTurno],
     ['Total Soportado', summary.totalSoportado],
+    ['Saldo Pendiente', summary.saldoPendiente],
     ['Diferencia Caja', summary.diferenciaCaja],
     ['', ''],
     ['UTILIDAD DEL NEGOCIO', ''],
@@ -222,4 +227,81 @@ export async function buildCutWorkbookBuffer(
 
   const rawBuffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(rawBuffer);
+}
+
+/**
+ * Builds a sanitized Excel workbook with all products in the database,
+ * their visibility per location, prices, and current initial stock.
+ */
+export async function buildProductsCatalogWorkbookBuffer(
+  db: AppDatabase
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Alkalá Xpress';
+  wb.created = new Date();
+
+  const sheet = wb.addWorksheet('Productos');
+  sheet.columns = [
+    { width: 32 },
+    { width: 16 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+    { width: 14 },
+  ];
+
+  sheet.addRow([sanitizeExcelCell('Alkalá Xpress — Lista de Productos y Sedes')]);
+  sheet.getRow(1).font = { bold: true, size: 12 };
+
+  const header = sheet.addRow([
+    'Producto',
+    'Categoría',
+    'Costo',
+    'Precio Alkalá',
+    'Alkalá',
+    'Inicial Alkalá',
+    'Precio Turístico',
+    'M. Turístico',
+    'Inicial Turístico',
+    'Precio Abajo',
+    'M. Abajo',
+    'Inicial Abajo',
+  ]);
+  styleHeaderRow(header);
+
+  const sorted = [...db.products].sort(
+    (a, b) => (a.orden ?? 9999) - (b.orden ?? 9999)
+  );
+  const getInit = (loc: LocationId, prodId: string) =>
+    db.drafts[loc]?.lines.find((l) => l.productId === prodId)?.inicial ?? 0;
+
+  for (const p of sorted) {
+    const row = sheet.addRow([
+      sanitizeExcelCell(p.nombre),
+      sanitizeExcelCell(p.categoria),
+      p.costoCompra,
+      p.preciosPorLocal.alcala,
+      isProductActiveInLocation(p, 'alcala') ? 'Sí' : 'No',
+      getInit('alcala', p.id),
+      p.preciosPorLocal.muelle_turistico,
+      isProductActiveInLocation(p, 'muelle_turistico') ? 'Sí' : 'No',
+      getInit('muelle_turistico', p.id),
+      p.preciosPorLocal.muelle_abajo,
+      isProductActiveInLocation(p, 'muelle_abajo') ? 'Sí' : 'No',
+      getInit('muelle_abajo', p.id),
+    ]);
+    row.getCell(3).numFmt = '$#,##0';
+    row.getCell(4).numFmt = '$#,##0';
+    row.getCell(7).numFmt = '$#,##0';
+    row.getCell(10).numFmt = '$#,##0';
+  }
+
+  const out = await wb.xlsx.writeBuffer();
+  return new Uint8Array(out);
 }

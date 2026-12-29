@@ -38,6 +38,15 @@ export function createAuditEntry(
   };
 }
 
+export function isProductActiveInLocation(
+  product: Product,
+  locationId: LocationId
+): boolean {
+  if (!product.activo) return false;
+  if (!product.sedesActivas) return true;
+  return product.sedesActivas[locationId] !== false;
+}
+
 /**
  * Creates a fresh draft cut for a location using active catalog products.
  */
@@ -54,7 +63,7 @@ export function createEmptyDraft(
     openedAt,
     baseCaja,
     lines: products
-      .filter((p) => p.activo)
+      .filter((p) => isProductActiveInLocation(p, locationId))
       .map((p) => ({
         productId: p.id,
         inicial: 0,
@@ -121,7 +130,7 @@ export async function closeCutAndCarryOver(
   );
 
   const nextLines: CutLineItem[] = db.products
-    .filter((p) => p.activo || (finalByProduct.get(p.id) ?? 0) > 0)
+    .filter((p) => isProductActiveInLocation(p, locationId) || (finalByProduct.get(p.id) ?? 0) > 0)
     .map((p) => {
       const carried = finalByProduct.get(p.id) ?? 0;
       return {
@@ -195,7 +204,8 @@ export function applyCatalogChangeToDrafts(
     if (!draft) continue;
 
     const existsInDraft = draft.lines.some((l) => l.productId === product.id);
-    if (!existsInDraft && product.activo) {
+    const activeInLoc = isProductActiveInLocation(product, loc);
+    if (!existsInDraft && activeInLoc) {
       const initQty =
         isNew && initialStock && initialStock.locationId === loc
           ? Math.max(0, Math.floor(initialStock.qty))
@@ -214,7 +224,7 @@ export function applyCatalogChangeToDrafts(
           },
         ],
       };
-    } else if (existsInDraft && !product.activo) {
+    } else if (existsInDraft && !activeInLoc) {
       nextDrafts[loc] = {
         ...draft,
         lines: draft.lines.filter(
@@ -294,5 +304,48 @@ export function addAdjustmentToDraft(
       },
     },
     auditLog: [audit, ...db.auditLog],
+  };
+}
+
+/**
+ * Updates the initial stock (`inicial`) of a product in a specific location's open draft.
+ */
+export function updateDraftProductInitial(
+  db: AppDatabase,
+  locationId: LocationId,
+  productId: string,
+  inicial: number
+): AppDatabase {
+  const draft = db.drafts[locationId];
+  if (!draft) return db;
+  const safeQty = Math.max(0, Math.floor(Number.isFinite(inicial) ? inicial : 0));
+  const exists = draft.lines.some((l) => l.productId === productId);
+  const nextLines = exists
+    ? draft.lines.map((l) =>
+        l.productId === productId ? { ...l, inicial: safeQty } : l
+      )
+    : [
+        ...draft.lines,
+        {
+          productId,
+          inicial: safeQty,
+          entradas: 0,
+          danados: 0,
+          final: 0,
+          contado: false,
+        },
+      ];
+
+  return {
+    ...db,
+    revision: db.revision + 1,
+    updatedAt: new Date().toISOString(),
+    drafts: {
+      ...db.drafts,
+      [locationId]: {
+        ...draft,
+        lines: nextLines,
+      },
+    },
   };
 }

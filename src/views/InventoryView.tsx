@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Search, Plus, User, FileSpreadsheet, Download, PlusCircle } from 'lucide-react';
+import { Search, User, FileSpreadsheet, Download, PlusCircle, Plus, X } from 'lucide-react';
 import { calculateCutSummary, calculateLineMetrics } from '../domain/accounting';
+import { isProductActiveInLocation } from '../domain/cutLifecycle';
 import type {
   CutLineItem,
   InventoryCut,
@@ -18,6 +19,7 @@ interface InventoryViewProps {
   periodNumber?: number;
   closedCuts?: InventoryCut[];
   onUpdateLine: (productId: string, patch: Partial<CutLineItem>) => void;
+  onUpdateCutFields?: (patch: Partial<InventoryCut>) => void;
   onUpdateEncargado?: (name: string) => void;
   onCloseInventory?: (
     closedDate: string,
@@ -32,6 +34,14 @@ interface InventoryViewProps {
   ) => void;
 }
 
+function formatShortDate(isoDate: string): string {
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}`;
+  }
+  return isoDate;
+}
+
 const CATEGORY_ORDER: Record<ProductCategory, number> = {
   cervezas: 1,
   refajos: 2,
@@ -40,42 +50,26 @@ const CATEGORY_ORDER: Record<ProductCategory, number> = {
   licores: 5,
 };
 
-const DEFAULT_ACCOUNTS: PaymentAccount[] = [
-  { id: 'acc-caja', nombre: 'Caja', tipo: 'caja', activo: true },
-  { id: 'acc-nequi', nombre: 'Nequi', tipo: 'banco', activo: true },
-  { id: 'acc-bancolombia', nombre: 'Bancolombia', tipo: 'banco', activo: true },
-];
-
 export function InventoryView({
   cut,
   products,
-  accounts,
   periodNumber = 1,
   closedCuts = [],
   onUpdateLine,
+  onUpdateCutFields,
   onUpdateEncargado,
   onCloseInventory,
   onDownloadCutExcel,
   onAddAdjustment,
 }: InventoryViewProps) {
-  const activeAccounts = (
-    accounts && accounts.length > 0 ? accounts : DEFAULT_ACCOUNTS
-  ).filter((a) => a.activo);
-
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<
     ProductCategory | 'todas'
   >('todas');
   const [lineError, setLineError] = useState<string | null>(null);
-  const [addingEntryId, setAddingEntryId] = useState<string | null>(null);
-  const [entryAddVal, setEntryAddVal] = useState('');
   const [closeDate, setCloseDate] = useState(
     () => new Date().toISOString().slice(0, 10)
   );
-  const [closeAccount, setCloseAccount] = useState(
-    activeAccounts[0]?.nombre ?? 'Caja'
-  );
-  const [hybridSplits, setHybridSplits] = useState<Record<string, string>>({});
   const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
   const [adjDesc, setAdjDesc] = useState('');
   const [adjDelta, setAdjDelta] = useState('');
@@ -87,13 +81,13 @@ export function InventoryView({
     [products]
   );
 
-  // Solo suma productos que ya tengan Cantidad final contada
+  // Solo suma productos que ya tengan Cantidad final contada y estén activos en esta sede
   const totalPeriodo = useMemo(() => {
     let total = 0;
     for (const line of cut.lines) {
       if (line.contado === false) continue;
       const prod = productsById[line.productId];
-      if (!prod) continue;
+      if (!prod || !isProductActiveInLocation(prod, cut.locationId)) continue;
       const m = calculateLineMetrics(
         line,
         prod.costoCompra,
@@ -109,7 +103,7 @@ export function InventoryView({
     return cut.lines
       .filter((line) => {
         const prod = productsById[line.productId];
-        if (!prod) return false;
+        if (!prod || !isProductActiveInLocation(prod, cut.locationId)) return false;
         if (categoryFilter !== 'todas' && prod.categoria !== categoryFilter)
           return false;
         if (q && !prod.nombre.toLowerCase().includes(q)) return false;
@@ -135,9 +129,19 @@ export function InventoryView({
     const parsed = Math.floor(Number(rawValue));
     if (!Number.isFinite(parsed) || parsed < 0) return;
 
+    const extraSum = Object.values(line.extraEntries ?? {}).reduce(
+      (s, v) => s + v,
+      0
+    );
     const available =
       line.inicial +
       line.entradas +
+      (line.entradas2 ?? 0) +
+      (line.entradas3 ?? 0) +
+      (line.entradas4 ?? 0) +
+      (line.entradas5 ?? 0) +
+      (line.entradas6 ?? 0) +
+      extraSum +
       (line.recibido ?? 0) -
       (line.enviado ?? 0);
     if (parsed > available - line.danados) {
@@ -147,6 +151,70 @@ export function InventoryView({
       return;
     }
     onUpdateLine(line.productId, { final: parsed, contado: true });
+  };
+
+  const entryColumns = useMemo(() => {
+    if (cut.entryColumns && cut.entryColumns.length > 0) {
+      return cut.entryColumns;
+    }
+    return [{ id: 'e1', date: cut.openedAt.slice(0, 10) }];
+  }, [cut.entryColumns, cut.openedAt]);
+
+  const getEntryValue = (line: CutLineItem, colId: string): number => {
+    if (colId === 'e1') return line.entradas;
+    return line.extraEntries?.[colId] ?? 0;
+  };
+
+  const handleEntryColumnChange = (
+    line: CutLineItem,
+    colId: string,
+    rawValue: string
+  ) => {
+    const parsed = rawValue === '' ? 0 : Math.max(0, Math.floor(Number(rawValue) || 0));
+    if (colId === 'e1') {
+      onUpdateLine(line.productId, { entradas: parsed });
+      return;
+    }
+    onUpdateLine(line.productId, {
+      extraEntries: {
+        ...(line.extraEntries ?? {}),
+        [colId]: parsed,
+      },
+    });
+  };
+
+  const handleAddEntryColumn = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const nextCol = {
+      id: `e${entryColumns.length + 1}-${Date.now().toString(36)}`,
+      date: today,
+    };
+    onUpdateCutFields?.({
+      entryColumns: [...entryColumns, nextCol],
+    });
+  };
+
+  const handleUpdateEntryColumnDate = (colId: string, newDate: string) => {
+    if (!newDate) return;
+    onUpdateCutFields?.({
+      entryColumns: entryColumns.map((c) =>
+        c.id === colId ? { ...c, date: newDate } : c
+      ),
+    });
+  };
+
+  const handleRemoveEntryColumn = (colId: string) => {
+    const nextCols = entryColumns.filter((c) => c.id !== colId);
+    const nextLines = cut.lines.map((l) => {
+      if (!l.extraEntries || !(colId in l.extraEntries)) return l;
+      const copy = { ...l.extraEntries };
+      delete copy[colId];
+      return { ...l, extraEntries: copy };
+    });
+    onUpdateCutFields?.({
+      entryColumns: nextCols,
+      lines: nextLines,
+    });
   };
 
   const handleEnterNext = (e: KeyboardEvent<HTMLInputElement>, idx: number) => {
@@ -160,23 +228,20 @@ export function InventoryView({
     }
   };
 
-  const commitQuickEntryAdd = (line: CutLineItem) => {
-    const delta = Math.floor(Number(entryAddVal));
-    if (Number.isFinite(delta) && delta > 0) {
-      onUpdateLine(line.productId, { entradas: line.entradas + delta });
-    }
-    setAddingEntryId(null);
-    setEntryAddVal('');
-  };
-
-  const hybridAssignedTotal = useMemo(
-    () =>
-      activeAccounts.reduce(
-        (sum, acc) => sum + Math.max(0, Number(hybridSplits[acc.nombre]) || 0),
-        0
-      ),
-    [activeAccounts, hybridSplits]
-  );
+  const cuadreBase = cut.baseCaja ?? 0;
+  const cuadreEfectivo = cut.entregasEfectivo.reduce((s, e) => s + e.monto, 0);
+  const cuadreAguaLicor = cut.aguaLicor ?? 0;
+  const cuadreTransferencias = cut.transferencias.reduce((s, t) => s + t.monto, 0);
+  const cuadreDanos = cut.danosMonto ?? 0;
+  const cuadreFiao = cut.fiao ?? 0;
+  const cuadreSaldoFinal =
+    totalPeriodo +
+    cuadreBase -
+    cuadreEfectivo -
+    cuadreAguaLicor -
+    cuadreTransferencias -
+    cuadreDanos -
+    cuadreFiao;
 
   const locationClosedCuts = useMemo(
     () => closedCuts.filter((c) => c.locationId === cut.locationId),
@@ -196,7 +261,11 @@ export function InventoryView({
 
   const handleAttemptClose = () => {
     setLineError(null);
-    const missingCount = cut.lines.filter((l) => l.contado === false).length;
+    const activeLines = cut.lines.filter((l) => {
+      const prod = productsById[l.productId];
+      return prod && isProductActiveInLocation(prod, cut.locationId);
+    });
+    const missingCount = activeLines.filter((l) => l.contado === false).length;
     if (missingCount > 0) {
       setLineError(
         `Falta ingresar la Cantidad final de ${missingCount} producto(s) antes de cerrar el inventario.`
@@ -204,31 +273,15 @@ export function InventoryView({
       return;
     }
 
-    if (closeAccount === '__HIBRIDO__') {
-      const pagos = activeAccounts
-        .map((acc) => ({
-          cuentaNombre: acc.nombre,
-          monto: Math.max(0, Number(hybridSplits[acc.nombre]) || 0),
-        }))
-        .filter((p) => p.monto > 0);
-      if (totalPeriodo > 0 && hybridAssignedTotal !== totalPeriodo) {
-        setLineError(
-          `En pago híbrido, la suma asignada (${formatCOP(
-            hybridAssignedTotal
-          )}) debe ser igual al Total del período (${formatCOP(totalPeriodo)}).`
-        );
-        return;
-      }
-      const summaryLabel =
-        pagos.length > 0
-          ? `Híbrido (${pagos.map((p) => `${p.cuentaNombre}: ${formatCOP(p.monto)}`).join(' · ')})`
-          : 'Híbrido';
-      onCloseInventory?.(closeDate, summaryLabel, pagos);
-      setHybridSplits({});
-      return;
-    }
-
-    onCloseInventory?.(closeDate, closeAccount);
+    const pagos = [
+      { cuentaNombre: 'Efectivo', monto: cuadreEfectivo },
+      { cuentaNombre: 'Transferencia', monto: cuadreTransferencias },
+    ].filter((p) => p.monto > 0);
+    const summaryLabel =
+      pagos.length > 0
+        ? pagos.map((p) => `${p.cuentaNombre}: ${formatCOP(p.monto)}`).join(' · ')
+        : 'Efectivo';
+    onCloseInventory?.(closeDate, summaryLabel, pagos.length > 0 ? pagos : undefined);
   };
 
   return (
@@ -289,13 +342,25 @@ export function InventoryView({
         </div>
       </div>
 
-      {/* Encabezado igual a la imagen 3 */}
-      <div className="px-1">
-        <h2 className="text-lg font-bold text-amber-400">Realizar inventario</h2>
-        <p className="text-xs text-zinc-400">
-          {theme.name} · Inventario N° {periodNumber} · Inicio:{' '}
-          {cut.openedAt.slice(0, 10)}
-        </p>
+      {/* Encabezado */}
+      <div className="px-1 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-bold text-amber-400">Realizar inventario</h2>
+          <p className="text-xs text-zinc-400">
+            {theme.name} · Inventario N° {periodNumber} · Inicio:{' '}
+            {cut.openedAt.slice(0, 10)}
+          </p>
+        </div>
+        {onDownloadCutExcel && (
+          <button
+            type="button"
+            onClick={() => onDownloadCutExcel(cut)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-amber-300 transition"
+          >
+            <Download className="w-4 h-4" />
+            Descargar Excel actual
+          </button>
+        )}
       </div>
 
       {lineError && (
@@ -348,65 +413,61 @@ export function InventoryView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1.5 text-center text-[11px] bg-zinc-950 border border-zinc-800 rounded-xl p-2 tabular-nums">
-                    <div>
+                  <div className="flex flex-wrap items-end gap-2 text-center text-[11px] bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 tabular-nums">
+                    <div className="px-1.5">
                       <span className="text-zinc-500 block">Inicial</span>
-                      <strong className="text-zinc-200">{line.inicial}</strong>
+                      <strong className="text-zinc-200 text-xs">{line.inicial}</strong>
                     </div>
+                    {entryColumns.map((col, colIdx) => {
+                      const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
+                      return (
+                        <div key={col.id} className="flex flex-col items-center gap-1">
+                          <span className="text-zinc-400 whitespace-nowrap">
+                            {label}
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`Móvil ${label} ${prod.nombre}`}
+                            value={getEntryValue(line, col.id)}
+                            onChange={(e) =>
+                              handleEntryColumnChange(line, col.id, e.target.value)
+                            }
+                            className="w-16 text-center rounded bg-zinc-900 border border-zinc-700 text-emerald-300 font-bold py-0.5"
+                          />
+                          {colIdx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEntryColumn(col.id)}
+                              title="Quitar esta entrada"
+                              className="inline-flex items-center gap-0.5 text-[10px] text-rose-400 hover:text-rose-300"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                     <div>
-                      <span className="text-zinc-500 block">Compras</span>
-                      <div className="inline-flex items-center gap-1">
-                        <strong className="text-emerald-300">{line.entradas}</strong>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddingEntryId(line.productId);
-                            setEntryAddVal('');
-                          }}
-                          className="p-0.5 rounded bg-emerald-950 text-emerald-300"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddEntryColumn}
+                        title="Agregar entrada con consecutivo y fecha"
+                        className="inline-flex items-center justify-center w-8 h-7 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 font-bold"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
                     </div>
-                    <div>
-                      <span className="text-zinc-500 block">Recib.</span>
-                      <strong className="text-sky-300">{line.recibido ?? 0}</strong>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block">Env.</span>
-                      <strong className="text-zinc-300">{line.enviado ?? 0}</strong>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block">Dañ.</span>
-                      <strong className="text-rose-400">{line.danados}</strong>
+                    <div className="ml-auto px-1.5">
+                      <span className="text-zinc-500 block">Can Total</span>
+                      <strong className="text-white text-xs">{metrics.disponible}</strong>
                     </div>
                   </div>
 
-                  {addingEntryId === line.productId && (
-                    <div className="flex gap-2">
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        autoFocus
-                        value={entryAddVal}
-                        onChange={(e) => setEntryAddVal(e.target.value)}
-                        placeholder="Sumar compras/entradas"
-                        className="flex-1 rounded-lg bg-zinc-950 border border-emerald-500 px-3 py-1.5 text-sm text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => commitQuickEntryAdd(line)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-bold"
-                      >
-                        Sumar
-                      </button>
-                    </div>
-                  )}
-
                   <div className="flex items-center justify-between gap-3">
                     <span className={`text-xs font-bold ${theme.accentText}`}>
-                      Cantidad final:
+                      Inv Final:
                     </span>
                     <input
                       type="number"
@@ -422,25 +483,61 @@ export function InventoryView({
             })}
           </div>
 
-          {/* Vista Escritorio idéntica a la imagen 3 */}
+          {/* Vista Escritorio */}
           <div className="hidden md:block bg-zinc-900 rounded-2xl border border-zinc-800 shadow-sm overflow-x-auto p-2">
             <table className="w-full text-sm text-left">
               <thead className="border-b border-zinc-800 text-xs text-zinc-400">
                 <tr>
                   <th className="px-4 py-3 font-medium">Producto</th>
                   <th className="px-3 py-3 text-right font-medium">Inicial</th>
-                  <th className="px-3 py-3 text-right font-medium">Compras</th>
-                  <th className="px-3 py-3 text-right font-medium">Recibido</th>
-                  <th className="px-3 py-3 text-right font-medium">Enviado</th>
-                  <th className="px-3 py-3 text-right font-medium">Dañados</th>
-                  <th className="px-3 py-3 text-right font-medium">Valor</th>
-                  <th className="px-3 py-3 text-center font-medium">
-                    Cantidad final
-                  </th>
-                  <th className="px-3 py-3 text-right font-medium">Vendidas</th>
-                  <th className="px-4 py-3 text-right font-medium">
-                    Total ventas
-                  </th>
+                  {entryColumns.map((col, colIdx) => (
+                    <th key={col.id} className="px-2 py-2 text-center font-medium align-top">
+                      <div className="inline-flex items-center gap-3">
+                        <div className="flex flex-col items-center">
+                          <span className="text-zinc-200 whitespace-nowrap">
+                            Entrada {colIdx + 1} · {formatShortDate(col.date)}
+                          </span>
+                          <input
+                            type="date"
+                            aria-label={`Fecha entrada ${colIdx + 1}`}
+                            value={col.date}
+                            onChange={(e) =>
+                              handleUpdateEntryColumnDate(col.id, e.target.value)
+                            }
+                            className="mt-0.5 bg-transparent text-[10px] text-zinc-400 border-b border-zinc-800 focus:outline-none focus:border-amber-500 w-24 text-center"
+                          />
+                          {colIdx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEntryColumn(col.id)}
+                              title="Quitar esta entrada"
+                              aria-label={`Quitar Entrada ${colIdx + 1}`}
+                              className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-rose-400 hover:text-rose-300"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                        {colIdx === entryColumns.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={handleAddEntryColumn}
+                            aria-label="Agregar entrada"
+                            title="Agregar entrada con consecutivo y fecha"
+                            className="p-1.5 rounded-lg border border-amber-500/60 bg-zinc-900 hover:bg-zinc-800 text-amber-400 transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </th>
+                  ))}
+                  <th className="px-3 py-3 text-right font-medium">Can Total</th>
+                  <th className="px-3 py-3 text-center font-medium">Inv Final</th>
+                  <th className="px-3 py-3 text-right font-medium">Total (Vend.)</th>
+                  <th className="px-3 py-3 text-right font-medium">Precio</th>
+                  <th className="px-4 py-3 text-right font-medium">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/80 tabular-nums">
@@ -463,58 +560,32 @@ export function InventoryView({
                       <td className="px-3 py-3 text-right text-zinc-200">
                         {line.inicial}
                       </td>
-                      <td className="px-3 py-3 text-right text-zinc-200">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <span>{line.entradas}</span>
-                          <button
-                            type="button"
-                            title="Sumar compra/entrada rápida"
-                            onClick={() => {
-                              setAddingEntryId(line.productId);
-                              setEntryAddVal('');
-                            }}
-                            className="p-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-emerald-400"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                        {addingEntryId === line.productId && (
-                          <div className="mt-1 flex justify-end gap-1">
+                      {entryColumns.map((col, colIdx) => {
+                        const label = `Entrada ${colIdx + 1} · ${formatShortDate(col.date)}`;
+                        return (
+                          <td key={col.id} className="px-1.5 py-2 text-center">
                             <input
+                              aria-label={`${label} ${prod.nombre}`}
                               type="number"
-                              autoFocus
-                              value={entryAddVal}
-                              onChange={(e) => setEntryAddVal(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  commitQuickEntryAdd(line);
-                                }
-                              }}
-                              placeholder="+Cant"
-                              className="w-16 text-right rounded bg-black border border-emerald-500 text-white text-xs px-1.5 py-0.5"
+                              min={0}
+                              value={getEntryValue(line, col.id)}
+                              onChange={(e) =>
+                                handleEntryColumnChange(
+                                  line,
+                                  col.id,
+                                  e.target.value
+                                )
+                              }
+                              className="w-20 text-center rounded-lg bg-zinc-950 text-emerald-300 border border-zinc-700 px-2 py-1 font-semibold"
                             />
-                            <button
-                              type="button"
-                              onClick={() => commitQuickEntryAdd(line)}
-                              className="px-2 rounded bg-emerald-500 text-black text-xs font-bold"
-                            >
-                              +
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-right text-zinc-300">
-                        {line.recibido ?? 0}
-                      </td>
-                      <td className="px-3 py-3 text-right text-zinc-300">
-                        {line.enviado ?? 0}
-                      </td>
-                      <td className="px-3 py-3 text-right text-rose-400">
-                        {line.danados}
-                      </td>
-                      <td className="px-3 py-3 text-right text-zinc-200">
-                        {formatCOP(price)}
+                          </td>
+                        );
+                      })}
+                      <td
+                        data-testid={`cantotal-${line.productId}`}
+                        className="px-3 py-3 text-right font-semibold text-white"
+                      >
+                        {metrics.disponible}
                       </td>
                       <td className="px-3 py-2 text-center">
                         <input
@@ -538,6 +609,9 @@ export function InventoryView({
                       >
                         {isCounted ? metrics.vendidas : '—'}
                       </td>
+                      <td className="px-3 py-3 text-right text-zinc-200">
+                        {formatCOP(price)}
+                      </td>
                       <td className="px-4 py-3 text-right font-bold text-amber-400">
                         {isCounted ? formatCOP(metrics.ventaTotal) : '—'}
                       </td>
@@ -547,15 +621,156 @@ export function InventoryView({
               </tbody>
             </table>
 
-            <div className="px-4 py-3 border-t border-zinc-800 text-base font-extrabold text-amber-400 tabular-nums">
-              Total del período: {formatCOP(totalPeriodo)}
+            <div className="px-4 py-3 border-t border-zinc-800 flex items-center justify-between text-base font-extrabold text-amber-400 tabular-nums">
+              <span>VENTA FINAL</span>
+              <span>{formatCOP(totalPeriodo)}</span>
             </div>
           </div>
 
-          {/* Barra inferior: Fecha final | Cuenta (o Híbrido) | Cerrar inventario */}
+          {/* Cuadre de Caja (igual al Excel y audio) */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider">
+              Cuadre de Caja
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                <span className="text-xs font-bold text-zinc-400">VENTA FINAL</span>
+                <strong className="text-amber-400 tabular-nums">
+                  {formatCOP(totalPeriodo)}
+                </strong>
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-base" className="text-xs font-bold text-emerald-400">
+                  (+) BASE
+                </label>
+                <input
+                  id="cuadre-base"
+                  type="number"
+                  min={0}
+                  value={cuadreBase}
+                  onChange={(e) =>
+                    onUpdateCutFields?.({
+                      baseCaja: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-efectivo" className="text-xs font-bold text-zinc-300">
+                  (-) EFECTIVO
+                </label>
+                <input
+                  id="cuadre-efectivo"
+                  type="number"
+                  min={0}
+                  value={cuadreEfectivo}
+                  onChange={(e) => {
+                    const monto = Math.max(0, Number(e.target.value) || 0);
+                    onUpdateCutFields?.({
+                      entregasEfectivo:
+                        monto > 0 ? [{ id: 'cash-total', monto }] : [],
+                    });
+                  }}
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-agua" className="text-xs font-bold text-zinc-300">
+                  (-) AGUA DEL LICOR
+                </label>
+                <input
+                  id="cuadre-agua"
+                  type="number"
+                  min={0}
+                  value={cuadreAguaLicor}
+                  onChange={(e) =>
+                    onUpdateCutFields?.({
+                      aguaLicor: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-transferencias" className="text-xs font-bold text-sky-400">
+                  (-) TRANSFERENCIAS
+                </label>
+                <input
+                  id="cuadre-transferencias"
+                  type="number"
+                  min={0}
+                  value={cuadreTransferencias}
+                  onChange={(e) => {
+                    const monto = Math.max(0, Number(e.target.value) || 0);
+                    onUpdateCutFields?.({
+                      transferencias:
+                        monto > 0 ? [{ id: 'trf-total', monto }] : [],
+                    });
+                  }}
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-danos" className="text-xs font-bold text-rose-400">
+                  (-) DAÑOS
+                </label>
+                <input
+                  id="cuadre-danos"
+                  type="number"
+                  min={0}
+                  value={cuadreDanos}
+                  onChange={(e) =>
+                    onUpdateCutFields?.({
+                      danosMonto: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                <label htmlFor="cuadre-fiao" className="text-xs font-bold text-amber-300">
+                  (-) FIAO
+                </label>
+                <input
+                  id="cuadre-fiao"
+                  type="number"
+                  min={0}
+                  value={cuadreFiao}
+                  onChange={(e) =>
+                    onUpdateCutFields?.({
+                      fiao: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-28 text-right rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-sm text-white tabular-nums"
+                />
+              </div>
+
+              <div
+                className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between ${
+                  cuadreSaldoFinal === 0
+                    ? 'bg-emerald-950/50 border-emerald-700 text-emerald-300'
+                    : 'bg-amber-950/40 border-amber-600/60 text-amber-300'
+                }`}
+              >
+                <span className="text-xs font-extrabold uppercase">Saldo Final</span>
+                <strong data-testid="cuadre-saldo-final" className="text-base font-extrabold tabular-nums">
+                  {formatCOP(cuadreSaldoFinal)}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Barra inferior: Fecha final | Cerrar inventario */}
           {onCloseInventory && (
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1">
                     Fecha final
@@ -567,21 +782,6 @@ export function InventoryView({
                     className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Cuenta</label>
-                  <select
-                    value={closeAccount}
-                    onChange={(e) => setCloseAccount(e.target.value)}
-                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
-                  >
-                    {activeAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.nombre}>
-                        {acc.nombre}
-                      </option>
-                    ))}
-                    <option value="__HIBRIDO__">Híbrido (varias cuentas)</option>
-                  </select>
-                </div>
                 <button
                   type="button"
                   onClick={handleAttemptClose}
@@ -590,48 +790,6 @@ export function InventoryView({
                   Cerrar inventario
                 </button>
               </div>
-
-              {closeAccount === '__HIBRIDO__' && (
-                <div className="bg-zinc-950 border border-amber-500/40 rounded-xl p-3.5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-amber-300">
-                      Distribución Híbrida (ingresa el valor recibido en cada cuenta)
-                    </span>
-                    <span
-                      className={`font-bold tabular-nums ${
-                        hybridAssignedTotal === totalPeriodo
-                          ? 'text-emerald-400'
-                          : 'text-rose-400'
-                      }`}
-                    >
-                      Asignado: {formatCOP(hybridAssignedTotal)} / Total:{' '}
-                      {formatCOP(totalPeriodo)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {activeAccounts.map((acc) => (
-                      <div key={acc.id}>
-                        <label className="block text-[11px] text-zinc-400 mb-1">
-                          {acc.nombre}
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="0"
-                          value={hybridSplits[acc.nombre] ?? ''}
-                          onChange={(e) =>
-                            setHybridSplits((prev) => ({
-                              ...prev,
-                              [acc.nombre]: e.target.value,
-                            }))
-                          }
-                          className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-3 py-1.5 text-sm text-white tabular-nums"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </>

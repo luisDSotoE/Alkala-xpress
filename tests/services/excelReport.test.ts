@@ -3,8 +3,10 @@ import ExcelJS from 'exceljs';
 import {
   buildCutFilename,
   buildCutWorkbookBuffer,
+  buildProductsCatalogWorkbookBuffer,
 } from '../../src/services/excelReport';
 import { calculateCutSummary } from '../../src/domain/accounting';
+import { createInitialDatabase } from '../../src/services/localStore';
 import type { InventoryCut, Product } from '../../src/domain/types';
 
 describe('Excel report generator', () => {
@@ -89,5 +91,35 @@ describe('Excel report generator', () => {
     });
     expect(cellValues).toContain("'+Hielo");
     expect(cellValues).toContain("'@nevera");
+  });
+
+  it('generates_products_catalog_xlsx_with_all_products', async () => {
+    const db = createInitialDatabase();
+    db.products = [
+      {
+        id: 'p1',
+        nombre: 'POKER',
+        categoria: 'cervezas',
+        costoCompra: 2000,
+        preciosPorLocal: {
+          alcala: 3500,
+          muelle_turistico: 4000,
+          muelle_abajo: 3500,
+        },
+        activo: true,
+        sedesActivas: {
+          alcala: true,
+          muelle_turistico: false,
+          muelle_abajo: true,
+        },
+      },
+    ];
+    const buffer = await buildProductsCatalogWorkbookBuffer(db);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer.buffer as ArrayBuffer);
+    const ws = wb.getWorksheet('Productos')!;
+    expect(ws.getRow(3).getCell(1).value).toBe('POKER');
+    expect(ws.getRow(3).getCell(5).value).toBe('Sí');
+    expect(ws.getRow(3).getCell(8).value).toBe('No');
   });
 });

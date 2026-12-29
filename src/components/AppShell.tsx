@@ -1,9 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   ClipboardList,
-  AlertTriangle,
-  Calculator,
-  History,
   Package,
   LogOut,
   CheckCircle2,
@@ -11,19 +8,12 @@ import {
   RefreshCw,
   MapPin,
   Settings,
-  ArrowLeftRight,
 } from 'lucide-react';
 import type { LocationId, UserRole } from '../domain/types';
 import { LOCATION_ORDER, LOCATION_THEMES } from '../theme/locations';
 import { BrandLogo } from './BrandLogo';
 
-export type ModuleTab =
-  | 'inventario'
-  | 'danados_gastos'
-  | 'cuadre'
-  | 'movimientos'
-  | 'historial'
-  | 'admin';
+export type ModuleTab = 'inventario' | 'productos' | 'admin';
 export type SyncStatus = 'synced' | 'saving' | 'pending_offline';
 
 interface AppShellProps {
@@ -35,7 +25,7 @@ interface AppShellProps {
   userEmail: string;
   userRole?: UserRole;
   allowedLocation?: LocationId | 'all';
-  onOpenCatalog: () => void;
+  onOpenCatalog?: () => void;
   onSyncNow?: () => void;
   onLogout: () => void;
   children: ReactNode;
@@ -48,11 +38,8 @@ const TABS: Array<{
   icon: typeof ClipboardList;
 }> = [
   { id: 'inventario', label: '1. Inventario', mobileLabel: 'Inventario', icon: ClipboardList },
-  { id: 'danados_gastos', label: '2. Dañados y Gastos', mobileLabel: 'Gastos', icon: AlertTriangle },
-  { id: 'cuadre', label: '3. Estado de resultados', mobileLabel: 'Resultados', icon: Calculator },
-  { id: 'movimientos', label: '4. Compras y Traslados', mobileLabel: 'Compras', icon: ArrowLeftRight },
-  { id: 'historial', label: '5. Historial y Auditoría', mobileLabel: 'Historial', icon: History },
-  { id: 'admin', label: '6. Administración', mobileLabel: 'Admin', icon: Settings },
+  { id: 'productos', label: '2. Productos', mobileLabel: 'Productos', icon: Package },
+  { id: 'admin', label: '3. Administración', mobileLabel: 'Admin', icon: Settings },
 ];
 
 export function AppShell({
@@ -62,9 +49,7 @@ export function AppShell({
   onTabChange,
   syncStatus,
   userEmail,
-  userRole = 'admin',
   allowedLocation = 'all',
-  onOpenCatalog,
   onSyncNow,
   onLogout,
   children,
@@ -114,17 +99,6 @@ export function AppShell({
                   <CloudOff className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Pendiente por sincronizar</span>
                   <span className="sm:hidden">Offline</span>
-                </button>
-              )}
-
-              {userRole === 'admin' && (
-                <button
-                  type="button"
-                  onClick={onOpenCatalog}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-amber-300 px-2.5 sm:px-3 py-1.5 rounded-lg transition"
-                >
-                  <Package className="w-3.5 h-3.5" />
-                  Catálogo
                 </button>
               )}
 
@@ -221,7 +195,7 @@ export function AppShell({
       </main>
 
       {/* Barra inferior fija para móvil */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-black/95 backdrop-blur border-t border-zinc-800 px-1 py-1.5 grid grid-cols-6 gap-0.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-black/95 backdrop-blur border-t border-zinc-800 px-1 py-1.5 grid grid-cols-3 gap-0.5">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;

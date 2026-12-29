@@ -95,4 +95,52 @@ describe('Accounting engine', () => {
     expect(summary.totalPerdidaMermas).toBe(2500);
     expect(summary.utilidadNeta).toBe(-37500);
   });
+
+  it('calculates_cuadre_saldo_with_entradas2_base_efectivo_agua_transferencias_danos_fiao', () => {
+    // Matches Image 1: inicial 400 + entradas 250 + entradas2 300 = 950; final 300 => 650 vendidas * 3500 = 2,275,000
+    const poker: Record<string, Product> = {
+      poker: {
+        id: 'poker',
+        nombre: 'POKER',
+        categoria: 'cervezas',
+        costoCompra: 2000,
+        preciosPorLocal: {
+          alcala: 3500,
+          muelle_turistico: 3500,
+          muelle_abajo: 3500,
+        },
+        activo: true,
+      },
+    };
+    const cut: InventoryCut = {
+      id: 'cut-poker',
+      locationId: 'alcala',
+      status: 'draft',
+      openedAt: '2026-12-29T08:00:00.000Z',
+      baseCaja: 255800,
+      aguaLicor: 90000,
+      fiao: 0,
+      danosMonto: 0,
+      lines: [
+        {
+          productId: 'poker',
+          inicial: 400,
+          entradas: 250,
+          entradas2: 300,
+          danados: 0,
+          final: 300,
+        },
+      ],
+      entregasEfectivo: [{ id: 'e1', monto: 120000 }],
+      transferencias: [{ id: 't1', monto: 100000 }],
+      gastos: [],
+      mermas: [],
+      ajustes: [],
+    };
+
+    const summary = calculateCutSummary(cut, poker);
+    expect(summary.totalUnidadesVendidas).toBe(650);
+    expect(summary.totalVentas).toBe(2275000);
+    expect(summary.saldoPendiente).toBe(2220800);
+  });
 });

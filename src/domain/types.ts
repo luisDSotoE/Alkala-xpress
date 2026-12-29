@@ -23,6 +23,7 @@ export interface Product {
   costoCompra: number;
   preciosPorLocal: Record<LocationId, number>;
   activo: boolean;
+  sedesActivas?: Record<LocationId, boolean>;
   orden?: number;
 }
 
@@ -70,6 +71,12 @@ export interface CutLineItem {
   productId: string;
   inicial: number;
   entradas: number;
+  entradas2?: number;
+  entradas3?: number;
+  entradas4?: number;
+  entradas5?: number;
+  entradas6?: number;
+  extraEntries?: Record<string, number>;
   recibido?: number;
   enviado?: number;
   danados: number;
@@ -143,6 +150,10 @@ export interface InventoryCut {
   pagosCierre?: { cuentaNombre: string; monto: number }[];
   integrityHash?: string;
   baseCaja: number;
+  aguaLicor?: number;
+  fiao?: number;
+  danosMonto?: number;
+  entryColumns?: Array<{ id: string; date: string }>;
   lines: CutLineItem[];
   entregasEfectivo: CashDelivery[];
   transferencias: TransferItem[];
