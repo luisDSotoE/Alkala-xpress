@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isRootOwner() {
+      return request.auth != null
+        && request.auth.token.email in ['ldsoto@unicesar.edu.co'];
+    }
+
+    function isSignedInUser() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    // Acceso a la base principal: dueño raíz o usuarios creados por el administrador en Firebase Auth
+    match /alkala_app/{document=**} {
+      allow read, write: if isRootOwner() || isSignedInUser();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
